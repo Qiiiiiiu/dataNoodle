@@ -1,0 +1,107 @@
+version: "1.0"
+model:
+  name: fct_orders
+  description: "核心订单交易事实主题模型，默认过滤测试账号与无效订单"
+  source:
+    schema: main
+    table: dwd_orders
+  primary_key: order_id
+  default_time_dimension: order_date
+  detail_columns:
+    - order_id
+    - order_date
+    - region_name
+    - product_category
+    - channel
+    - order_status
+    - pay_amount
+    - customer_phone
+
+  joins:
+    - name: dim_regions
+      target_table: dim_regions
+      relationship: many_to_one
+      on: "dwd_orders.region_id = dim_regions.region_id"
+    - name: dim_products
+      target_table: dim_products
+      relationship: many_to_one
+      on: "dwd_orders.product_id = dim_products.product_id"
+    - name: dim_users
+      target_table: dim_users
+      relationship: many_to_one
+      on: "dwd_orders.user_id = dim_users.user_id"
+
+  dimensions:
+    - name: order_id
+      label: "订单号"
+      type: string
+      expr: "dwd_orders.order_id"
+    - name: order_date
+      label: "下单日期"
+      type: date
+      expr: "dwd_orders.order_date"
+      granularities: [day, week, month]
+    - name: region_name
+      label: "大区"
+      type: string
+      expr: "dim_regions.region_name"
+      synonyms: ["区域", "大区", "地区"]
+    - name: product_category
+      label: "商品品类"
+      type: string
+      expr: "dim_products.product_category"
+      synonyms: ["品类", "商品分类", "类目"]
+    - name: channel
+      label: "下单渠道"
+      type: string
+      expr: "dwd_orders.channel"
+      synonyms: ["渠道", "来源端"]
+    - name: order_status
+      label: "订单状态"
+      type: string
+      expr: "dwd_orders.order_status"
+      synonyms: ["状态", "订单状态"]
+    - name: pay_amount
+      label: "实付金额"
+      type: number
+      expr: "dwd_orders.pay_amount"
+    - name: customer_phone
+      label: "客户手机号"
+      type: string
+      expr: "dim_users.customer_phone"
+      synonyms: ["手机号", "电话"]
+
+  measures:
+    - name: gmv
+      label: "成交总额 (GMV)"
+      type: sum
+      expr: "dwd_orders.pay_amount"
+      filters:
+        - "dwd_orders.order_status IN ('PAID', 'COMPLETED')"
+        - "dwd_orders.is_test_user = FALSE"
+      synonyms: ["成交额", "销售额", "交易额", "流水"]
+      description: "已支付及已完成订单的实付金额汇总，自动剔除测试账号"
+    - name: order_count
+      label: "有效订单数"
+      type: count_distinct
+      expr: "dwd_orders.order_id"
+      filters:
+        - "dwd_orders.order_status IN ('PAID', 'COMPLETED')"
+        - "dwd_orders.is_test_user = FALSE"
+      synonyms: ["订单量", "订单数", "单量"]
+      description: "已支付及已完成的有效去重订单数量，剔除测试账号"
+    - name: avg_order_value
+      label: "客单价 (AOV)"
+      type: derived
+      expr: "gmv / NULLIF(order_count, 0)"
+      synonyms: ["客单价", "笔单价", "AOV"]
+      description: "成交总额除以有效订单数，内置除零保护"
+
+  policies:
+    row_level_security:
+      - role: "east_china_ops"
+        condition: "dim_regions.region_name = '华东'"
+    column_masking:
+      - column: "customer_phone"
+        roles_exempt: ["admin", "finance"]
+        mask_expr: "CONCAT(SUBSTRING(dim_users.customer_phone, 1, 3), '****', SUBSTRING(dim_users.customer_phone, 8, 4))"
